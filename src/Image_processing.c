@@ -387,7 +387,7 @@ unsigned char median(unsigned char *arr)
     return arr[5];
 }
 
-
+/*
 struct Image *image_denoise(const struct Image *img) {
     
 
@@ -425,3 +425,4 @@ struct Image *image_denoise(const struct Image *img) {
 
 
 }
+*/
