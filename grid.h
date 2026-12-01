@@ -14,6 +14,9 @@ struct Match {
   int x2, y2;
 };
 
+char to_upper (char c);
+// Utility function, if a char is a small letter, makes it big
+
 struct Grid *initialize_grid (const char *str, int size, int w, int h); // Initializes a grid of dimensions w, h and filled with the first w * h characters of str of length size
 void free_grid (struct Grid *grid); // frees the grid
 
