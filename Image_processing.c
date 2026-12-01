@@ -306,3 +306,113 @@ struct Image *image_rotate(const struct Image *img, double angle_deg) {
     // Alors en gros on parcours l'immage result et on déduit quel couleur doit être où en observant l'image source
     return result;
 }
+
+static double skew_score(const struct Image *img, double cos_ang, double sin_ang, long *profile, int size) {
+    int half = size / 2;
+    double cx = img->width / 2.0;
+    double cy = img->height / 2.0;
+
+    memset(profile, 0, (size_t)size * sizeof(long));
+
+    for (int y = 0; y < img->height; y++) {
+        for (int x = 0; x < img->width; x++) {
+            // Only ink (dark) pixels count
+            if (img->pixels[(size_t)y * img->width + x] >= 128) {
+                continue;
+            }
+
+            // Row where this pixel would land after the rotation
+            // (same convention as image_rotate)
+            double dx = x - cx;
+            double dy = y - cy;
+            double y_rot = dx * sin_ang + dy * cos_ang;
+
+            long row = lround(y_rot) + half;
+            if (row >= 0 && row < size) {
+                profile[row]++;
+            }
+        }
+    }
+
+    // The sum of squares is enough: the number of ink pixels is the same
+    // for every angle, so it ranks angles like the variance does
+    double score = 0.0;
+    for (int i = 0; i < size; i++) {
+        score += (double)profile[i] * (double)profile[i];
+    }
+    return score;
+}
+
+double image_detect_skew(const struct Image *img) {
+    // Detect invalid parameter
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return 0.0;
+    }
+
+    // Setup useful variables
+    int height = img->height;
+    int width = img->width;
+
+    // A rotated pixel is at most half a diagonal away from the center
+    double cx = width / 2.0;
+    double cy = height / 2.0;
+    int half = (int)ceil(sqrt(cx * cx + cy * cy)) + 1;
+    int size = 2 * half + 1;
+    long *profile = calloc((size_t)size, sizeof(long));
+    if (!profile) {
+        return 0.0;
+    }
+
+    // First calculate the approximate optimized angle to the 1.0 precision
+    double angle_deg = -45.0;
+    double result = 0.0;
+    double best_score = -1.0;
+
+    for (; angle_deg <= 45.0; angle_deg += 1.0) {
+        // Convert degrees to radians
+        double ang_rad = angle_deg * M_PI / 180.0;
+        double cos_ang = cos(ang_rad);
+        double sin_ang = sin(ang_rad);
+
+        double score = skew_score(img, cos_ang, sin_ang, profile, size);
+        if (score > best_score) {
+            best_score = score;
+            result = angle_deg;
+        }
+    }
+
+    // A score of 0 means FF, it's more or less a blank image
+    if (best_score <= 0.0) {
+        free(profile);
+        return 0.0;
+    }
+
+    // Then calculate the optimized angle to the 0.1 precision
+    double rounded_angle = result;
+    angle_deg = result - 0.5;
+    best_score = -1.0;
+
+    for (; angle_deg <= rounded_angle + 0.5 + 1e-9; angle_deg += 0.1) {
+        // Convert degrees to radians
+        double ang_rad = angle_deg * M_PI / 180.0;
+        double cos_ang = cos(ang_rad);
+        double sin_ang = sin(ang_rad);
+
+        double score = skew_score(img, cos_ang, sin_ang, profile, size);
+        if (score > best_score) {
+            best_score = score;
+            result = angle_deg;
+        }
+    }
+
+    free(profile);
+
+    // If the skew is too low, rotating the image might make it more blurry
+    // and it is not worth risking it
+    if (fabs(result) < 0.2) {
+        return 0.0;
+    }
+
+    // returns the optimized angle
+    return result;
+}

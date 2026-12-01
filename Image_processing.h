@@ -29,9 +29,18 @@ struct Image *image_crop(const struct Image *img, int x, int y, int w, int h);
 struct Image *image_rotate(const struct Image *img, double angle_deg); 
 // manual rotation around the center of img of angle angle_deg in degrees
 
+static double skew_score(const struct Image *img, double cos_ang, double sin_ang, long *profile, int size)
+// Calculates the score of straightness of a picture, an auxilary function for image_detect_skew, do not use
 
-// Pour plus tard
 double image_detect_skew(const struct Image *img); 
+// Takes a binarize picture as input, returns the optimized angle to rotate the picture as a double
+// If the angle is too low, it will return 0 to avoid blurring the images for nothing
+// The angle returned will be at precision 0.1
+// Use image_rotate to rotate the image
+
 struct Image *image_denoise(const struct Image *img);
-struct Image *image_enhance_contrast(const struct Image *img);
+
+
+//struct Image *image_enhance_contrast(const struct Image *img); 
+// Seulement si on se rend compte que c'est nécessaire pour les niveaux suivants, à utiliser avant image_binarize 
 
