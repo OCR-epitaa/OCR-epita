@@ -1,4 +1,7 @@
-#include "Image_processing.h"
+#include "../include/Image_processing.h"
+#include <stdint.h>
+
+#define PI_VALUE 3.14159265358979323846
 
 struct Image *image_load(const char *path) {
 	// prend un chemin en argument, une image et renvoie une struct image
@@ -83,7 +86,61 @@ int image_save(const struct Image *img, const char *path) {
 	return 0;
 }
 
-void free_image(struct Image *img) {
+struct Image *image_from_surface(SDL_Surface *surface)
+{
+    struct Image *image;
+    int bytes_per_pixel;
+    int x;
+    int y;
+
+    if (surface == NULL || surface->pixels == NULL ||
+            surface->w <= 0 || surface->h <= 0)
+        return NULL;
+    if ((size_t)surface->w > SIZE_MAX / (size_t)surface->h)
+        return NULL;
+    bytes_per_pixel = surface->format->BytesPerPixel;
+    if (bytes_per_pixel < 1 || bytes_per_pixel > 4)
+        return NULL;
+
+    image = malloc(sizeof(*image));
+    if (image == NULL)
+        return NULL;
+    image->width = surface->w;
+    image->height = surface->h;
+    image->pixels = malloc((size_t)image->width * (size_t)image->height);
+    if (image->pixels == NULL) {
+        free(image);
+        return NULL;
+    }
+
+    if (SDL_MUSTLOCK(surface) && SDL_LockSurface(surface) != 0) {
+        image_free(image);
+        return NULL;
+    }
+    for (y = 0; y < image->height; y++) {
+        const Uint8 *row = (const Uint8 *)surface->pixels +
+            (size_t)y * (size_t)surface->pitch;
+
+        for (x = 0; x < image->width; x++) {
+            Uint32 pixel = 0;
+            Uint8 red;
+            Uint8 green;
+            Uint8 blue;
+
+            memcpy(&pixel, row + (size_t)x * (size_t)bytes_per_pixel,
+                (size_t)bytes_per_pixel);
+            SDL_GetRGB(pixel, surface->format, &red, &green, &blue);
+            image->pixels[(size_t)y * (size_t)image->width + (size_t)x] =
+                (Uint8)((299 * red + 587 * green + 114 * blue + 500) /
+                    1000);
+        }
+    }
+    if (SDL_MUSTLOCK(surface))
+        SDL_UnlockSurface(surface);
+    return image;
+}
+
+void image_free(struct Image *img) {
 	if (!img) {
 		return;
 	}
@@ -273,7 +330,7 @@ struct Image *image_rotate(const struct Image *img, double angle_deg) {
     }
 
     // Convert degrees to radians
-    double ang_rad = angle_deg * M_PI / 180.0;
+    double ang_rad = angle_deg * PI_VALUE / 180.0;
     double cos_ang = cos(ang_rad);
     double sin_ang = sin(ang_rad);
 
@@ -307,112 +364,64 @@ struct Image *image_rotate(const struct Image *img, double angle_deg) {
     return result;
 }
 
-static double skew_score(const struct Image *img, double cos_ang, double sin_ang, long *profile, int size) {
-    int half = size / 2;
-    double cx = img->width / 2.0;
-    double cy = img->height / 2.0;
+// Noise reduction ( Median Filter )
 
-    memset(profile, 0, (size_t)size * sizeof(long));
+// median using sort function ( Insertion sort )
+// for a 3 x 3 array, sort the arr then return the middle value to replace
 
-    for (int y = 0; y < img->height; y++) {
-        for (int x = 0; x < img->width; x++) {
-            // Only ink (dark) pixels count
-            if (img->pixels[(size_t)y * img->width + x] >= 128) {
-                continue;
-            }
+unsigned char median(unsigned char *arr)
+{
+    for (int i = 1; i < 9; ++i) {
+        int key = arr[i];
+        int j = i - 1;
 
-            // Row where this pixel would land after the rotation
-            // (same convention as image_rotate)
-            double dx = x - cx;
-            double dy = y - cy;
-            double y_rot = dx * sin_ang + dy * cos_ang;
-
-            long row = lround(y_rot) + half;
-            if (row >= 0 && row < size) {
-                profile[row]++;
-            }
+        /* Move elements of arr[0..i-1], that are
+           greater than key, to one position ahead
+           of their current position */
+        while (j >= 0 && arr[j] > key) {
+            arr[j + 1] = arr[j];
+            j = j - 1;
         }
+        arr[j + 1] = key;
     }
-
-    // The sum of squares is enough: the number of ink pixels is the same
-    // for every angle, so it ranks angles like the variance does
-    double score = 0.0;
-    for (int i = 0; i < size; i++) {
-        score += (double)profile[i] * (double)profile[i];
-    }
-    return score;
+    return arr[5];
 }
 
-double image_detect_skew(const struct Image *img) {
-    // Detect invalid parameter
-    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
-        return 0.0;
+
+struct Image *image_denoise(const struct Image *img) {
+    
+
+    struct Image *result = malloc(sizeof(struct Image));
+    if (!result) {
+        return NULL;
     }
+    result->height = img->height;
+    result->width  = img->width;
+    result->pixels = img->pixels;
+    
+    // goes through all pixels
+    for (int x = 1; x < result->width -1; x++) {
+        for (int y = 1; y < result->height -1; y++) {
+            
+            unsigned char grid[9] = malloc(sizeof(unsigned char) *; 
+            // the 3x3 grid to filter with median
+            int index_g = 0;
+            )
+            // goes through a 3x3 grid starting from the middle pixel
+            for (int dx = -1; dx < 1; dx++) {
+                for (int dy = -1; dy < 1; dy++) {
+                    grid[index] = img->pixels[(x + dx) * width + (y + dy)]  ;
+                    index_g++;
+                }
+            }
+            
+            index_g = 0;
 
-    // Setup useful variables
-    int height = img->height;
-    int width = img->width;
+            result->pixels[x * width + y] = median(grid);
 
-    // A rotated pixel is at most half a diagonal away from the center
-    double cx = width / 2.0;
-    double cy = height / 2.0;
-    int half = (int)ceil(sqrt(cx * cx + cy * cy)) + 1;
-    int size = 2 * half + 1;
-    long *profile = calloc((size_t)size, sizeof(long));
-    if (!profile) {
-        return 0.0;
-    }
-
-    // First calculate the approximate optimized angle to the 1.0 precision
-    double angle_deg = -45.0;
-    double result = 0.0;
-    double best_score = -1.0;
-
-    for (; angle_deg <= 45.0; angle_deg += 1.0) {
-        // Convert degrees to radians
-        double ang_rad = angle_deg * M_PI / 180.0;
-        double cos_ang = cos(ang_rad);
-        double sin_ang = sin(ang_rad);
-
-        double score = skew_score(img, cos_ang, sin_ang, profile, size);
-        if (score > best_score) {
-            best_score = score;
-            result = angle_deg;
         }
     }
 
-    // A score of 0 means FF, it's more or less a blank image
-    if (best_score <= 0.0) {
-        free(profile);
-        return 0.0;
-    }
 
-    // Then calculate the optimized angle to the 0.1 precision
-    double rounded_angle = result;
-    angle_deg = result - 0.5;
-    best_score = -1.0;
 
-    for (; angle_deg <= rounded_angle + 0.5 + 1e-9; angle_deg += 0.1) {
-        // Convert degrees to radians
-        double ang_rad = angle_deg * M_PI / 180.0;
-        double cos_ang = cos(ang_rad);
-        double sin_ang = sin(ang_rad);
-
-        double score = skew_score(img, cos_ang, sin_ang, profile, size);
-        if (score > best_score) {
-            best_score = score;
-            result = angle_deg;
-        }
-    }
-
-    free(profile);
-
-    // If the skew is too low, rotating the image might make it more blurry
-    // and it is not worth risking it
-    if (fabs(result) < 0.2) {
-        return 0.0;
-    }
-
-    // returns the optimized angle
-    return result;
 }
