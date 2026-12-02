@@ -516,25 +516,27 @@ struct Image *image_denoise(const struct Image *img)
     for (int x = 1; x < result->width -1; x++) {
         for (int y = 1; y < result->height -1; y++) {
             
-            unsigned char grid[9] = malloc(sizeof(unsigned char) *; 
+            unsigned char grid[9]; 
             // the 3x3 grid to filter with median
             int index_g = 0;
 
             // goes through a 3x3 grid starting from the middle pixel
             for (int dx = -1; dx < 1; dx++) {
                 for (int dy = -1; dy < 1; dy++) {
-                    grid[index] = img->pixels[(x + dx) * width + (y + dy)]  ;
+                    grid[index_g] = img->pixels[(x + dx) * result->width + (y + dy)]  ;
                     index_g++;
                 }
             }
             
             index_g = 0;
 
-            result->pixels[x * width + y] = median(grid);
+            result->pixels[x * result->width + y] = median(grid);
 
         
         }
     }
+
+    return result;
 }
 
 

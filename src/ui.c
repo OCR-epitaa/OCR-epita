@@ -57,6 +57,10 @@ static int refresh_preview(UiState *state)
     SDL_Surface *preview_surface = state->image.current;
     SDL_Surface *grayscale_surface = NULL;
     struct Image *grayscale_image = NULL;
+
+    SDL_Surface *denoise_surface = NULL;
+    struct Image *denoise_image = NULL;
+
     SDL_Texture *texture;
     int x;
     int y;
@@ -112,6 +116,20 @@ static int refresh_preview(UiState *state)
         if (SDL_MUSTLOCK(grayscale_surface))
             SDL_UnlockSurface(grayscale_surface);
         preview_surface = grayscale_surface;
+    }
+    /* noise reduction */
+    if (state->options.noise_reduction) {
+        denoise_img = image_from_surface(state->image.current);
+
+        if (denoise_img == NULL) {
+            image_free(denoise_img);
+            status(state, " COULD NOT DENOISE THE IMAGE");
+            return -1;
+        }
+
+
+
+    
     }
     texture = SDL_CreateTextureFromSurface(state->resources.renderer,
         preview_surface);
@@ -287,6 +305,7 @@ static void save_current_image(UiState *state)
                 SAVE_FILE);
             status(state, message);
         }
+        
     } else if (surface_save(state->image.current, SAVE_FILE) != 0) {
         status(state, "COULD NOT SAVE IMAGE");
     } else {
