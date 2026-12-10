@@ -428,7 +428,7 @@ double image_detect_skew(const struct Image *img) {
 
     for (; angle_deg <= 45.0; angle_deg += 1.0) {
         // Convert degrees to radians
-        double ang_rad = angle_deg * M_PI / 180.0;
+        double ang_rad = angle_deg * PI_VALUE / 180.0;
         double cos_ang = cos(ang_rad);
         double sin_ang = sin(ang_rad);
 
@@ -452,7 +452,7 @@ double image_detect_skew(const struct Image *img) {
 
     for (; angle_deg <= rounded_angle + 0.5 + 1e-9; angle_deg += 0.1) {
         // Convert degrees to radians
-        double ang_rad = angle_deg * M_PI / 180.0;
+        double ang_rad = angle_deg * PI_VALUE / 180.0;
         double cos_ang = cos(ang_rad);
         double sin_ang = sin(ang_rad);
 
@@ -478,13 +478,14 @@ double image_detect_skew(const struct Image *img) {
 
 // Noise reduction ( Median Filter )
 
-// median using sort function ( Insertion sort )
-// for a 3 x 3 array, sort the arr then return the middle value to replace
+// Returns the median of the 9 values of a 3x3 window.
+// The array ( window ) is sorted with an insertion sort,
+// then the middle value is returned.
 
-unsigned char median(unsigned char *arr)
+static unsigned char median(unsigned char *arr)
 {
     for (int i = 1; i < 9; ++i) {
-        int key = arr[i];
+        unsigned char key = arr[i];
         int j = i - 1;
 
         /* Move elements of arr[0..i-1], that are
@@ -496,43 +497,57 @@ unsigned char median(unsigned char *arr)
         }
         arr[j + 1] = key;
     }
-    return arr[5];
+    return arr[4];
 }
 
-
-struct Image *image_denoise(const struct Image *img) 
+// Median filter: each pixel takes the median value of its 3x3 neighbourhood.
+// It removes isolated dots ("salt and pepper" noise) while keeping the
+// edges of the letters sharp.
+// Returns a NEW image (img is not modified), NULL on error.
+struct Image *image_denoise(const struct Image *img)
 {
-    
+
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return NULL;
+    }
+
+    int width = img->width;
+    int height = img->height;
+    size_t size = (size_t)width * height;
 
     struct Image *result = malloc(sizeof(struct Image));
     if (!result) {
         return NULL;
     }
-    result->height = img->height;
-    result->width  = img->width;
-    result->pixels = img->pixels;
-    
-    // goes through all pixels
-    for (int x = 1; x < result->width -1; x++) {
-        for (int y = 1; y < result->height -1; y++) {
-            
-            unsigned char grid[9]; 
-            // the 3x3 grid to filter with median
+    result->width = width;
+    result->height = height;
+    result->pixels = malloc(size);
+    if (!result->pixels) {
+        free(result);
+        return NULL;
+    }
+
+    // Start from a copy: the border pixels do not have a full 3x3
+    // neighbourhood, so they are kept as they are
+    memcpy(result->pixels, img->pixels, size);
+
+    // Goes through every inner pixel 
+    for (int y = 1; y < height - 1; y++) {
+        for (int x = 1; x < width - 1; x++) {
+
+            // The 3x3 window that we filter with median
+            unsigned char grid[9];
             int index_g = 0;
 
-            // goes through a 3x3 grid starting from the middle pixel
-            for (int dx = -1; dx < 1; dx++) {
-                for (int dy = -1; dy < 1; dy++) {
-                    grid[index_g] = img->pixels[(x + dx) * result->width + (y + dy)]  ;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    grid[index_g] = img->pixels[(size_t)(y + dy) * width + (x + dx)];
                     index_g++;
                 }
             }
-            
-            index_g = 0;
 
-            result->pixels[x * result->width + y] = median(grid);
-
-        
+            // Replace the pixel by the median of its window
+            result->pixels[(size_t)y * width + x] = median(grid);
         }
     }
 

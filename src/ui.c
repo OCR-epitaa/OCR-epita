@@ -46,6 +46,26 @@ static int load_ui_fonts(UiState *state)
     return 0;
 }
 
+/* Gray copy of the current image, median-filtered if NOISE REDUCTION is on.
+ * Returns NULL on failure. The caller must image_free the result. */
+static struct Image *build_processed_image(UiState *state)
+{
+    struct Image *grayscale = image_from_surface(state->image.current);
+    struct Image *denoised;
+
+    if (grayscale == NULL) {
+        status(state, "COULD NOT CONVERT IMAGE TO GRAYSCALE");
+        return NULL;
+    }
+    if (!state->options.noise_reduction)
+        return grayscale;
+    denoised = image_denoise(grayscale);
+    image_free(grayscale);
+    if (denoised == NULL)
+        status(state, "COULD NOT DENOISE THE IMAGE");
+    return denoised;
+}
+
 /*
  * Rebuilds the preview texture from state->image.current.
  * Returns 0 on success, -1 on failure (the status bar says why).
@@ -57,10 +77,6 @@ static int refresh_preview(UiState *state)
     SDL_Surface *preview_surface = state->image.current;
     SDL_Surface *grayscale_surface = NULL;
     struct Image *grayscale_image = NULL;
-
-    SDL_Surface *denoise_surface = NULL;
-    struct Image *denoise_image = NULL;
-
     SDL_Texture *texture;
     int x;
     int y;
@@ -69,14 +85,11 @@ static int refresh_preview(UiState *state)
     /* DEFAULT STATE */
     if (state->image.current == NULL)
         return 0;
-    if (state->options.grayscale) {
-        /* Step 1: compute the gray values with the shared image module,
-         * so the preview matches exactly what OCR and Save will use. */
-        grayscale_image = image_from_surface(state->image.current);
-        if (grayscale_image == NULL) {
-            status(state, "COULD NOT CONVERT IMAGE TO GRAYSCALE");
+    if (state->options.grayscale || state->options.noise_reduction) {
+        /* Step 1: compute the gray values (denoised if needed). */
+        grayscale_image = build_processed_image(state);
+        if (grayscale_image == NULL)
             return -1;
-        }
         /* Step 2: SDL can only display a surface, so make an RGBA one
          * of the same size to copy the gray values into. */
         grayscale_surface = SDL_CreateRGBSurfaceWithFormat(0,
@@ -116,20 +129,6 @@ static int refresh_preview(UiState *state)
         if (SDL_MUSTLOCK(grayscale_surface))
             SDL_UnlockSurface(grayscale_surface);
         preview_surface = grayscale_surface;
-    }
-    /* noise reduction */
-    if (state->options.noise_reduction) {
-        denoise_img = image_from_surface(state->image.current);
-
-        if (denoise_img == NULL) {
-            image_free(denoise_img);
-            status(state, " COULD NOT DENOISE THE IMAGE");
-            return -1;
-        }
-
-
-
-    
     }
     texture = SDL_CreateTextureFromSurface(state->resources.renderer,
         preview_surface);
@@ -289,22 +288,20 @@ static void save_current_image(UiState *state)
 
     if (state->image.current == NULL) {
         status(state, "NOTHING TO SAVE - LOAD AN IMAGE FIRST");
-    } else if (state->options.grayscale) {
-        /* Grayscale is only applied to a copy: state->image.current stays in
-         * color, so toggling the option off restores the colors. */
-        struct Image *grayscale = image_from_surface(state->image.current);
+    } else if (state->options.grayscale || state->options.noise_reduction) {
+        /* Filters are only applied to a copy: state->image.current stays
+         * in color, so toggling the options off restores the colors. */
+        struct Image *grayscale = build_processed_image(state);
 
-        if (grayscale == NULL) {
-            status(state, "COULD NOT CONVERT IMAGE TO GRAYSCALE");
-        } else if (image_save(grayscale, SAVE_FILE) != 0) {
-            image_free(grayscale);
+        if (grayscale == NULL)
+            return;
+        if (image_save(grayscale, SAVE_FILE) != 0) {
             status(state, "COULD NOT SAVE IMAGE");
         } else {
-            image_free(grayscale);
-            snprintf(message, sizeof(message), "SAVED GRAYSCALE TO %s",
-                SAVE_FILE);
+            snprintf(message, sizeof(message), "SAVED TO %s", SAVE_FILE);
             status(state, message);
         }
+        image_free(grayscale);
         
     } else if (surface_save(state->image.current, SAVE_FILE) != 0) {
         status(state, "COULD NOT SAVE IMAGE");
@@ -316,7 +313,7 @@ static void save_current_image(UiState *state)
 
 /*
  * Preprocessing chain run by the Run OCR button:
- * current image -> grayscale -> automatic threshold -> binary image.
+ * current image -> grayscale -> denoise -> automatic threshold -> binary.
  * The result is stored in state->results.ocr_image for the next stages
  * (grid detection, letter recognition), which are not connected yet.
  */
@@ -332,11 +329,9 @@ static void run_preprocessing(UiState *state)
     }
     /* Old results would no longer match the image being processed. */
     clear_ocr_data(state);
-    grayscale = image_from_surface(state->image.current);
-    if (grayscale == NULL) {
-        status(state, "COULD NOT CONVERT IMAGE FOR OCR");
+    grayscale = build_processed_image(state);
+    if (grayscale == NULL)
         return;
-    }
     /* The threshold separates ink from paper; negative means failure. */
     threshold = automatic_threshold_calculator(grayscale);
     if (threshold < 0) {
@@ -388,7 +383,6 @@ void ui_initialize(UiState *state, SDL_Renderer *renderer)
     /* Smooth scaling for the preview. Must be set before textures. */
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1"); /* weird function but it works*/
 
-    /* Drag and drop is not supported: ignore those events entirely. */
     /* the drag and drop does not work idk why
         because apparently theres an event when you drop a img on the window
         but it does not work weird so for now its kinda dead*/
@@ -420,8 +414,7 @@ void ui_destroy(UiState *state)
         TTF_CloseFont(state->resources.font_large);
     if (state->resources.ttf_initialized)
         TTF_Quit();
-    /* Reset the pointers so a second call cannot double-free.
-     * (ocr_image is not reset here, unlike the others.) */
+    /* Reset the pointers so a second call cannot double-free.*/
     state->image.preview = NULL;
     state->image.current = NULL;
     state->image.source = NULL;
@@ -570,6 +563,9 @@ static void handle_click(UiState *state, const SDL_Event *event)
 
     } else if (hit(NOISE_ROW, x, y)) {
         toggle(&state->options.noise_reduction);
+        if (refresh_preview(state) == 0)
+            status(state, state->options.noise_reduction ?
+                "NOISE REDUCTION ON" : "NOISE REDUCTION OFF");
 
     } else if (hit(CONTRAST_ROW, x, y)) {
         toggle(&state->options.contrast_enhancement);
