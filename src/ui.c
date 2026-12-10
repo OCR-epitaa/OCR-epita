@@ -213,9 +213,34 @@ int ui_set_ocr_results(UiState *state, int rows, int columns,
     return 0;
 }
 
+/* Skew angle of the original image (gray -> binary -> detect).
+ * Returns 0.0 (no rotation) if it fails. */
+static double detect_skew_angle(const UiState *state)
+{
+    struct Image *grayscale = image_from_surface(state->image.source);
+    struct Image *binary = NULL;
+    double angle;
+    int threshold;
+
+    if (grayscale == NULL)
+        return 0.0;
+    threshold = automatic_threshold_calculator(grayscale);
+
+    if (threshold >= 0)
+        binary = image_binarize(grayscale, threshold);
+
+    image_free(grayscale);
+    if (binary == NULL)
+        return 0.0;
+        
+    angle = image_detect_skew(binary);
+    image_free(binary);
+    return angle;
+}
+
 /*
- * Builds state->image.current from the original image: rotated by the typed
- * angle if MANUAL DESKEW is ticked, unrotated otherwise.
+ * Builds state->image.current from the original image, rotated by the
+ * typed angle (MANUAL DESKEW) plus the detected angle (AUTO DESKEW).
  * It always starts from state->image.source, so rotations never accumulate
  * and never degrade the image.
  */
@@ -230,6 +255,8 @@ static void apply_rotation(UiState *state)
     /* strtod stops at the first invalid char: "-" or "" gives 0.0. */
     if (state->options.manual_deskew)
         angle = strtod(state->input.deskew_angle, NULL);
+    if (state->options.automatic_deskew)
+        angle += detect_skew_angle(state);
     rotated = surface_rotate(state->image.source, angle);
     if (rotated == NULL) {
         status(state, "COULD NOT ROTATE IMAGE");
@@ -560,6 +587,7 @@ static void handle_click(UiState *state, const SDL_Event *event)
 
     } else if (hit(AUTO_ROW, x, y)) {
         toggle(&state->options.automatic_deskew);
+        apply_rotation(state);
 
     } else if (hit(NOISE_ROW, x, y)) {
         toggle(&state->options.noise_reduction);
