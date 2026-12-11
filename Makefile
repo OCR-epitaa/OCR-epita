@@ -7,12 +7,20 @@ SRCS = src/window.c src/button.c src/main.c src/ui.c src/ui_render.c src/bitmap.
 OBJS = $(SRCS:.c=.o)
 TARGET = button
 
+WORDLIST_OBJS = src/wordlist_test.o \
+                src/wordlist_split.o \
+                src/grid_split.o \
+                src/Image_processing.o
+
+wordlist_test: $(WORDLIST_OBJS)
+	$(CC) $(LDFLAGS) $(WORDLIST_OBJS) -o $@ $(LDLIBS)
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CC) $(LDFLAGS) $(OBJS) -o $(TARGET) $(LDLIBS)
 
 clean:
-	$(RM) $(TARGET) $(OBJS)
+	$(RM) $(TARGET) $(OBJS) wordlist_test $(WORDLIST_OBJS)
 
 .PHONY: all clean
