@@ -241,8 +241,33 @@ static int extract_letters(const struct Image *grid, const int *pos_row,
     return ret;
 }
 
-int grid_split(const struct Image *img, const char *out_dir, int *rows,
-        int *cols) {
+/* position of the grid in a binarized image, -1 if there is no ink at all */
+static int locate_in(const struct Image *bin, struct GridBox *box) {
+    struct Box b = find_grid(bin);
+    if (b.x1 <= b.x0 || b.y1 <= b.y0) {
+        fprintf(stderr, "no grid found\n");
+        return -1;
+    }
+    box->x = b.x0;
+    box->y = b.y0;
+    box->w = b.x1 - b.x0 + 1;
+    box->h = b.y1 - b.y0 + 1;
+    return 0;
+}
+
+int grid_locate(const struct Image *img, struct GridBox *box) {
+    int threshold = automatic_threshold_calculator(img);
+    struct Image *bin = image_binarize(img, threshold);
+    if (!bin) {
+        return -1;
+    }
+    int ret = locate_in(bin, box);
+    image_free(bin);
+    return ret;
+}
+
+int grid_split(const struct Image *img, const struct GridBox *box,
+        const char *out_dir, int *rows, int *cols) {
     int ret = -1;
     struct Image *bin = NULL;
     struct Image *grid = NULL;
@@ -250,19 +275,26 @@ int grid_split(const struct Image *img, const char *out_dir, int *rows,
     int *proj_row = NULL;
     int *pos_col = NULL;
     int *pos_row = NULL;
+    struct GridBox found;
 
     bin = image_binarize(img, automatic_threshold_calculator(img));
     if (!bin) {
         return -1;
     }
-    struct Box b = find_grid(bin);
-    if (b.x1 <= b.x0 || b.y1 <= b.y0) {
-        fprintf(stderr, "no grid found\n");
+    if (!box) {
+        if (locate_in(bin, &found) != 0) {
+            goto end;
+        }
+        box = &found;
+    }
+    if (box->x < 0 || box->y < 0 || box->w <= 0 || box->h <= 0
+            || box->x > img->width - box->w || box->y > img->height - box->h) {
+        fprintf(stderr, "the grid box is outside the image\n");
         goto end;
     }
-    int gw = b.x1 - b.x0 + 1;
-    int gh = b.y1 - b.y0 + 1;
-    grid = image_crop(bin, b.x0, b.y0, gw, gh);
+    int gw = box->w;
+    int gh = box->h;
+    grid = image_crop(bin, box->x, box->y, gw, gh);
     proj_col = calloc(gw, sizeof(int));
     proj_row = calloc(gh, sizeof(int));
     pos_col = malloc(gw * sizeof(int));
