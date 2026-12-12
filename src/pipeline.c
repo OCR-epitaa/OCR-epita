@@ -6,6 +6,10 @@
 #define GAP 4
 #define TILE (LETTER_SIZE + GAP)
 #define MONTAGE_BACKGROUND 160
+/* adaptive threshold: size of the neighborhood (odd), and how much darker
+   than its neighborhood a pixel must be to become ink */
+#define ADAPTIVE_WINDOW 31
+#define ADAPTIVE_CONSTANT 8
 
 static const char *const NAMES[STEP_COUNT] = {
     "Grayscale", "Cleaned", "Black and white", "Rotated", "Detection",
@@ -74,40 +78,31 @@ static int step_cleaned(const struct PipelineOptions *o,
     return 0;
 }
 
-/* 3. black and white with the automatic (Otsu) threshold */
+/* 3. black and white with an adaptive threshold: each pixel is compared
+   with the average of the pixels around it, not with one value for the
+   whole image. A single Otsu threshold erased the light gray grid of the
+   level 2 images, because the dark noise took the "ink" side. */
 static int step_binary(const struct PipelineOptions *o,
         struct PipelineResult *r) {
     (void)o;
-    r->threshold = automatic_threshold_calculator(r->images[STEP_CLEANED]);
-    if (r->threshold < 0) {
-        say(r, STEP_BINARY, "cannot compute the threshold");
-        return -1;
-    }
-    r->images[STEP_BINARY] = image_binarize(r->images[STEP_CLEANED],
-            r->threshold);
+    r->images[STEP_BINARY] = image_binarize_adaptive(r->images[STEP_CLEANED],
+            ADAPTIVE_WINDOW, ADAPTIVE_CONSTANT);
     if (!r->images[STEP_BINARY]) {
         return -1;
     }
-    say(r, STEP_BINARY, "threshold %d", r->threshold);
+    say(r, STEP_BINARY, "adaptive threshold, %d x %d window",
+            ADAPTIVE_WINDOW, ADAPTIVE_WINDOW);
     return 0;
 }
 
-/* 4. rotates the gray image (not the black and white one, which would get
-   jagged), then binarizes it again */
+/* 4. rotates the black and white image. It is not binarized again: the
+   white corners added by the rotation would move the Otsu threshold and
+   turn some background into ink. Every later step uses this image. */
 static int step_rotated(const struct PipelineOptions *o,
         struct PipelineResult *r) {
     r->angle = o->auto_deskew ? image_detect_skew(r->images[STEP_BINARY])
         : o->angle;
-    r->rotated_gray = image_rotate(r->images[STEP_CLEANED], r->angle);
-    if (!r->rotated_gray) {
-        return -1;
-    }
-    int threshold = automatic_threshold_calculator(r->rotated_gray);
-    if (threshold < 0) {
-        say(r, STEP_ROTATED, "cannot compute the threshold");
-        return -1;
-    }
-    r->images[STEP_ROTATED] = image_binarize(r->rotated_gray, threshold);
+    r->images[STEP_ROTATED] = image_rotate(r->images[STEP_BINARY], r->angle);
     if (!r->images[STEP_ROTATED]) {
         return -1;
     }
@@ -120,7 +115,7 @@ static int step_rotated(const struct PipelineOptions *o,
 static int step_detection(const struct PipelineOptions *o,
         struct PipelineResult *r) {
     (void)o;
-    if (grid_locate(r->rotated_gray, &r->grid_box) != 0) {
+    if (grid_locate(r->images[STEP_ROTATED], &r->grid_box) != 0) {
         say(r, STEP_DETECTION, "no grid found");
         return -1;
     }
@@ -214,8 +209,8 @@ static struct Image *montage(const char *dir,
 /* 6. saves every letter in out_dir and builds the montage */
 static int step_letters(const struct PipelineOptions *o,
         struct PipelineResult *r) {
-    if (grid_split(r->rotated_gray, &r->grid_box, o->out_dir, &r->rows,
-                &r->cols) != 0) {
+    if (grid_split(r->images[STEP_ROTATED], &r->grid_box, o->out_dir,
+                &r->rows, &r->cols) != 0) {
         say(r, STEP_LETTERS, "cannot cut the grid into cells");
         return -1;
     }
@@ -306,7 +301,6 @@ void pipeline_free(struct PipelineResult *r) {
     for (int step = 0; step < STEP_COUNT; step++) {
         image_free(r->images[step]);
     }
-    image_free(r->rotated_gray);
     wordlist_free(&r->list);
     grid_free(&r->grid);
     words_free(&r->words);

@@ -36,7 +36,6 @@ struct PipelineResult {
     /* image of each step that has one (NULL for RECOGNIZED and SOLVED,
        they are drawn from grid, words and matches) */
     struct Image *images[STEP_COUNT];
-    int threshold;              /* binarization threshold */
     double angle;               /* rotation applied, in degrees */
     struct GridBox grid_box;    /* position in the rotated image */
     struct GridBox list_box;
@@ -46,7 +45,6 @@ struct PipelineResult {
     struct Grid grid;
     struct Words words;
     struct Match *matches;      /* words.count entries */
-    struct Image *rotated_gray; /* internal: what grid_split cuts */
 };
 
 /* Short English name of a step ("Rotated"...). */
