@@ -555,6 +555,56 @@ struct Image *image_denoise(const struct Image *img)
 }
 
 
+struct Image *image_enhance_contrast(const struct Image *img) {
+    // Check for invalid parameters
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return NULL;
+    }
 
+    size_t size = (size_t)img->width * img->height;
 
+    // Find the minimum and maximum pixel values
+    int min = 255;
+    int max = 0;
 
+    for (size_t i = 0; i < size; i++) {
+        int pixel = img->pixels[i];
+
+        if (pixel < min) {
+            min = pixel;
+        }
+        if (pixel > max) {
+            max = pixel;
+        }
+    }
+
+    // Initialize the resulting image
+    struct Image *result = malloc(sizeof(struct Image));
+    if (!result) {
+        return NULL;
+    }
+
+    result->width = img->width;
+    result->height = img->height;
+    result->pixels = malloc(size);
+
+    if (!result->pixels) {
+        free(result);
+        return NULL;
+    }
+
+    // Avoid division by zero for uniform images
+    if (min == max) {
+        memcpy(result->pixels, img->pixels, size);
+        return result;
+    }
+
+    // Stretch pixel intensities to the full grayscale range
+    for (size_t i = 0; i < size; i++) {
+        int pixel = img->pixels[i];
+
+        result->pixels[i] = (pixel - min) * 255 / (max - min);
+    }
+
+    return result;
+}
