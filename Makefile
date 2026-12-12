@@ -1,50 +1,71 @@
 CC = gcc
-CPPFLAGS = $(shell sdl2-config --cflags) $(shell pkg-config --cflags SDL2_ttf)
-CFLAGS = -Wall -Wextra -Wvla -Werror -std=c99 -pedantic -Iinclude
-LDLIBS = $(shell sdl2-config --libs) -lSDL2_image -lSDL2_ttf -lm
+CPPFLAGS = -Iinclude $(shell sdl2-config --cflags)
+CFLAGS = -Wall -Wextra -Wvla -Werror -std=c99 -pedantic
+LDLIBS = $(shell sdl2-config --libs) -lSDL2_image -lm
 
-SRCS = src/window.c src/button.c src/main.c src/ui.c src/ui_render.c src/bitmap.c src/Image_processing.c
-OBJS = $(SRCS:.c=.o)
-TARGET = button
+# GTK 3, only for the interface. -isystem instead of -I: warnings
+# coming from the GTK headers themselves are not reported (-Werror).
+GTK_CFLAGS = $(patsubst -I%,-isystem %,$(shell pkg-config --cflags gtk+-3.0))
+GTK_LIBS = $(shell pkg-config --libs gtk+-3.0)
 
-GRID_SRCS = src/splitter.c src/grid_split.c src/Image_processing.c
-GRID_OBJS = $(GRID_SRCS:.c=.o)
-GRID_TARGET = splitter
+# ---- sources of each program ---------------------------------------------
 
-NN_COMMON = src/network.c src/Image_processing.c
-TRAIN_OBJS = src/train.o $(NN_COMMON:.c=.o)
-RECOGNIZE_OBJS = src/recognize.o $(NN_COMMON:.c=.o)
-WORDLIST_OBJS = src/wordlist_test.o \
-                src/wordlist_split.o \
-                src/grid_split.o \
-                src/Image_processing.o
+SPLITTER_SRCS = src/splitter.c src/grid_split.c src/Image_processing.c
 
-wordlist_test: $(WORDLIST_OBJS)
-	$(CC) $(LDFLAGS) $(WORDLIST_OBJS) -o $@ $(LDLIBS)
+WORDLIST_SRCS = src/wordlist_test.c src/wordlist_split.c src/grid_split.c \
+                src/Image_processing.c
 
-all: $(TARGET)
+GUI_SRCS = src/main.c src/gui.c src/pipeline.c src/puzzle.c src/network.c \
+           src/grid_split.c src/wordlist_split.c src/Image_processing.c
 
-$(TARGET): $(OBJS)
-	$(CC) $(LDFLAGS) $(OBJS) -o $(TARGET) $(LDLIBS)
+NN_SRCS = src/network.c src/Image_processing.c
+TRAIN_SRCS = src/train.c $(NN_SRCS)
+RECOGNIZE_SRCS = src/recognize.c $(NN_SRCS)
 
-grid: $(GRID_TARGET)
+# ---- programs --------------------------------------------------------------
 
-$(GRID_TARGET): $(GRID_OBJS)
-	$(CC) $(LDFLAGS) $(GRID_OBJS) -o $(GRID_TARGET) $(LDLIBS)
+PROGRAMS = ocr splitter wordlist_test train recognize
 
+# first rule = what plain "make" builds
+all: ocr
+
+ocr: $(GUI_SRCS:.c=.o)
+	$(CC) $(LDFLAGS) $^ -o $@ $(GTK_LIBS) $(LDLIBS)
+
+# only gui.c includes GTK
+src/gui.o: CPPFLAGS += $(GTK_CFLAGS)
+
+splitter: $(SPLITTER_SRCS:.c=.o)
+	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
+wordlist_test: $(WORDLIST_SRCS:.c=.o)
+	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
+train: $(TRAIN_SRCS:.c=.o)
+	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
+recognize: $(RECOGNIZE_SRCS:.c=.o)
+	$(CC) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
+# short names
+gui: ocr
+grid: splitter
+wordlist: wordlist_test
 network: train recognize
 
-train: $(TRAIN_OBJS)
-	$(CC) $(LDFLAGS) $(TRAIN_OBJS) -o train $(LDLIBS)
+# ---- cleaning --------------------------------------------------------------
 
-recognize: $(RECOGNIZE_OBJS)
-	$(CC) $(LDFLAGS) $(RECOGNIZE_OBJS) -o recognize $(LDLIBS)
+# every source of every program, each listed once
+ALL_SRCS = $(sort $(GUI_SRCS) $(SPLITTER_SRCS) $(WORDLIST_SRCS) \
+           $(TRAIN_SRCS) $(RECOGNIZE_SRCS))
+OBJS = $(ALL_SRCS:.c=.o)
+
+# editing any header rebuilds every .o (simpler than tracking which file
+# includes which header)
+$(OBJS): $(wildcard include/*.h)
 
 clean:
-	$(RM) $(TARGET) $(OBJS)
-	$(RM) $(GRID_TARGET) $(GRID_OBJS)
-	$(RM) train recognize $(TRAIN_OBJS) $(RECOGNIZE_OBJS)
+	$(RM) $(PROGRAMS) $(OBJS)
 	$(RM) -r out
-	$(RM) $(TARGET) $(OBJS) wordlist_test $(WORDLIST_OBJS)
 
-.PHONY: all grid network clean
+.PHONY: all gui grid wordlist network clean

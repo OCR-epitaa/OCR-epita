@@ -32,6 +32,20 @@ int grid_build(const char *dir, int rows, int cols,
 int words_build(const char *dir, int count, const int *lengths,
         const struct Network *net, struct Words *out);
 
+/* Where a word is in the grid: (x0, y0) is its first letter and (x1, y1)
+   its last one, x is the column and y the row (the solver's format). */
+struct Match {
+    int found;
+    int x0;
+    int y0;
+    int x1;
+    int y1;
+};
+
+/* Looks for word (any case) in the 8 directions. Returns 1 and fills m if
+   it is found, 0 otherwise (m->found is then 0). */
+int grid_find(const struct Grid *g, const char *word, struct Match *m);
+
 /* Both can be called twice safely. */
 void grid_free(struct Grid *g);
 void words_free(struct Words *w);

@@ -1,0 +1,8 @@
+*.o
+*.d
+ocr
+splitter
+wordlist_test
+train
+recognize
+out/

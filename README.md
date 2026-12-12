@@ -1,69 +1,60 @@
 # Word Search OCR
 
-Application C avec interface SDL pour préparer une image de grille de mots
-mêlés et afficher les résultats d'une future chaîne OCR. Le projet comprend
-une interface graphique, des outils de traitement d'image et des images de
-test.
-
-> **État du projet :** le prétraitement est fonctionnel (conversion en niveaux
-> de gris et binarisation avec le seuil d'Otsu), mais la détection de la grille,
-> la reconnaissance des lettres et la résolution de la grille ne sont pas
-> encore connectées.
+Application C qui lit l'image d'une grille de mots mêlés, la découpe,
+reconnaît les lettres avec un réseau de neurones et affiche la grille résolue.
+L'interface (GTK 3) montre chaque étape du traitement.
 
 ## Prérequis
 
-Sous Debian ou Ubuntu, installez GCC, Make et les bibliothèques SDL nécessaires :
+Sous Debian ou Ubuntu :
 
 ```bash
-sudo apt install build-essential pkg-config libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+sudo apt install build-essential pkg-config libsdl2-dev libsdl2-image-dev \
+    libgtk-3-dev
 ```
-
-Le fichier de police `advanced-pixel-7.ttf`, déjà présent à la racine du projet,
-est nécessaire au démarrage de l'interface.
 
 ## Compilation et lancement
 
-Depuis le dossier `OCR-epita` :
+Depuis la racine du projet :
 
 ```bash
 make
-./button
+./ocr [poids]
 ```
 
-Pour supprimer l'exécutable et les fichiers objets :
+`poids` est le fichier du réseau entraîné (`weights.bin` par défaut). Sans lui,
+toutes les étapes jusqu'au découpage fonctionnent, mais pas la reconnaissance.
+Les images des lettres sont écrites dans `out/`.
 
 ```bash
-make clean
+make clean      # supprime les exécutables, les .o et out/
+make network    # ./train et ./recognize
+make grid       # ./splitter, découpe de la grille seule
+make wordlist   # ./wordlist_test, découpe de la liste de mots seule
 ```
-
-Lancez le programme depuis la racine du projet : la police et l'image exportée
-utilisent des chemins relatifs à ce dossier.
 
 ## Utilisation
 
-1. Cliquez sur le champ de chemin, saisissez le chemin d'une image, puis
-   appuyez sur **Entrée** pour la charger.
-2. Ajustez éventuellement l'inclinaison avec **Manual Deskew** et son champ
-   d'angle. Les options de correction automatique, de réduction du bruit et
-   d'amélioration du contraste sont présentes dans l'interface, mais ne sont
-   pas encore appliquées par le pipeline.
-3. **Grayscale Conversion** active l'aperçu en niveaux de gris.
-   **Save Image** enregistre l'image courante dans `output.png` (en niveaux de
-   gris si cette option est activée).
-4. **Run OCR** convertit l'image en niveaux de gris, calcule un seuil d'Otsu
-   et conserve l'image binaire pour les prochaines étapes. Aucun texte ni
-   résultat de grille n'est encore reconnu.
-5. **Solve Grid** est un emplacement réservé : le solveur n'est pas connecté.
-
-Appuyez sur **Échap** pour quitter. Des images d'exemple sont disponibles dans
-`test/`.
+1. **Open an image** : choisir une image (exemples dans `test/`).
+2. Cocher si besoin **Noise reduction** et **Contrast**. Décocher
+   **Automatic deskew** pour saisir l'angle de rotation à la main.
+3. **Run** : lance toutes les étapes. La liste de gauche montre chaque étape
+   (✓ réussie, ✗ échouée, · non atteinte) ; cliquer sur une étape affiche son
+   image. Une étape échouée affiche la raison.
+4. **Save** : enregistre l'étape affichée en PNG (l'étape **Solved** donne la
+   grille résolue).
 
 ## Organisation du projet
 
-- `src/` : interface SDL, gestion de la fenêtre et traitement des images.
-- `include/` : déclarations des fonctions et structures partagées.
-- `test/` : images d'essai.
-- `Makefile` : compilation et nettoyage du projet.
+- `src/main.c` : point d'entrée, charge le réseau et ouvre l'interface.
+- `src/gui.c` : interface GTK, affiche uniquement les résultats.
+- `src/pipeline.c` : enchaînement des étapes, sans code d'interface.
+- `src/Image_processing.c` : niveaux de gris, binarisation, rotation, filtres.
+- `src/grid_split.c`, `src/wordlist_split.c` : découpage de la grille et des
+  mots.
+- `src/network.c`, `src/train.c`, `src/recognize.c` : réseau de neurones.
+- `src/puzzle.c` : reconstruction de la grille et des mots, recherche des mots.
+- `include/` : en-têtes. `test/` : images d'essai.
 
 ## réseau de neurones
 
