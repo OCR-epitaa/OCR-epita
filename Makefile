@@ -7,6 +7,7 @@ SRCS = src/window.c src/button.c src/main.c src/ui.c src/ui_render.c src/bitmap.
 OBJS = $(SRCS:.c=.o)
 TARGET = button
 
+<<<<<<< HEAD
 GRID_SRCS = src/splitter.c src/grid_split.c src/Image_processing.c
 GRID_OBJS = $(GRID_SRCS:.c=.o)
 GRID_TARGET = splitter
@@ -14,6 +15,15 @@ GRID_TARGET = splitter
 NN_COMMON = src/network.c src/Image_processing.c
 TRAIN_OBJS = src/train.o $(NN_COMMON:.c=.o)
 RECOGNIZE_OBJS = src/recognize.o $(NN_COMMON:.c=.o)
+=======
+WORDLIST_OBJS = src/wordlist_test.o \
+                src/wordlist_split.o \
+                src/grid_split.o \
+                src/Image_processing.o
+
+wordlist_test: $(WORDLIST_OBJS)
+	$(CC) $(LDFLAGS) $(WORDLIST_OBJS) -o $@ $(LDLIBS)
+>>>>>>> word/grid_process
 
 all: $(TARGET)
 
@@ -34,9 +44,13 @@ recognize: $(RECOGNIZE_OBJS)
 	$(CC) $(LDFLAGS) $(RECOGNIZE_OBJS) -o recognize $(LDLIBS)
 
 clean:
+<<<<<<< HEAD
 	$(RM) $(TARGET) $(OBJS)
 	$(RM) $(GRID_TARGET) $(GRID_OBJS)
 	$(RM) train recognize $(TRAIN_OBJS) $(RECOGNIZE_OBJS)
 	$(RM) -r out
+=======
+	$(RM) $(TARGET) $(OBJS) wordlist_test $(WORDLIST_OBJS)
+>>>>>>> word/grid_process
 
 .PHONY: all grid network clean
