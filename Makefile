@@ -7,12 +7,36 @@ SRCS = src/window.c src/button.c src/main.c src/ui.c src/ui_render.c src/bitmap.
 OBJS = $(SRCS:.c=.o)
 TARGET = button
 
+GRID_SRCS = src/splitter.c src/grid_split.c src/Image_processing.c
+GRID_OBJS = $(GRID_SRCS:.c=.o)
+GRID_TARGET = splitter
+
+NN_COMMON = src/network.c src/Image_processing.c
+TRAIN_OBJS = src/train.o $(NN_COMMON:.c=.o)
+RECOGNIZE_OBJS = src/recognize.o $(NN_COMMON:.c=.o)
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CC) $(LDFLAGS) $(OBJS) -o $(TARGET) $(LDLIBS)
 
+grid: $(GRID_TARGET)
+
+$(GRID_TARGET): $(GRID_OBJS)
+	$(CC) $(LDFLAGS) $(GRID_OBJS) -o $(GRID_TARGET) $(LDLIBS)
+
+network: train recognize
+
+train: $(TRAIN_OBJS)
+	$(CC) $(LDFLAGS) $(TRAIN_OBJS) -o train $(LDLIBS)
+
+recognize: $(RECOGNIZE_OBJS)
+	$(CC) $(LDFLAGS) $(RECOGNIZE_OBJS) -o recognize $(LDLIBS)
+
 clean:
 	$(RM) $(TARGET) $(OBJS)
+	$(RM) $(GRID_TARGET) $(GRID_OBJS)
+	$(RM) train recognize $(TRAIN_OBJS) $(RECOGNIZE_OBJS)
+	$(RM) -r out
 
-.PHONY: all clean
+.PHONY: all grid network clean
