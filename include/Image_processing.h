@@ -40,4 +40,10 @@ struct Image *image_denoise(const struct Image *img);
 double image_detect_skew(const struct Image *img);
 struct Image *image_enhance_contrast(const struct Image *img);
 
+struct Image *image_normalize_background(
+        const struct Image *img, int radius);
+
+struct Image *image_binarize_adaptive(
+        const struct Image *img, int window_size, int constant);
+
 #endif /* IMAGE_PROCESSING_H */

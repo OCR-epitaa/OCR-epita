@@ -146,6 +146,102 @@ static int collect_components(const struct Image *img,
     return 0;
 }
 
+/* Find a low-density boundary between two plausible letter regions. */
+static int find_split_position(const int *projection, int w, int h)
+{
+    int best = -1;
+    double best_score = 1e30;
+    int min_width = (int)ceil(0.15 * h);
+    if (min_width < 2) min_width = 2;
+
+    for (int x = min_width; x <= w - min_width; x++) {
+        int ink = projection[x - 1] + projection[x];
+        if (ink > 0.4 * h) continue;
+        int left = x;
+        int right = w - x;
+        int smaller = left < right ? left : right;
+        if (smaller > 1.2 * h) continue;
+        double score = ink / (2.0 * h)
+            + 0.15 * fabs(smaller / (double)h - 0.7);
+        if (score < best_score) {
+            best_score = score;
+            best = x;
+        }
+    }
+    return best;
+}
+
+/* Find the tight bounds of a component within a column interval. */
+static size_t part_bounds(const struct Image *img, const size_t *labels,
+        struct Component c, int start, int end, struct GridBox *box)
+{
+    size_t area = 0;
+    for (int y = c.box.y; y < c.box.y + c.box.h; y++) {
+        for (int x = start; x < end; x++) {
+            if (labels[(size_t)y * img->width + x] != c.id) continue;
+            if (area == 0) *box = (struct GridBox){x, y, 1, 1};
+            else include_pixel(box, x, y);
+            area++;
+        }
+    }
+    return area;
+}
+
+/* Split wide components without deleting any original ink pixels. */
+static int split_wide_components(const struct Image *img,
+        struct Components *cs)
+{
+    for (size_t i = 0; i < cs->count;) {
+        struct Component c = cs->items[i];
+        int w = c.box.w;
+        int h = c.box.h;
+        if (w <= 1.2 * h) {
+            i++;
+            continue;
+        }
+        int *projection = calloc((size_t)w, sizeof(int));
+        if (!projection) return -1;
+        for (int y = c.box.y; y < c.box.y + h; y++) {
+            for (int x = 0; x < w; x++) {
+                size_t p = (size_t)y * img->width + c.box.x + x;
+                if (cs->labels[p] == c.id) projection[x]++;
+            }
+        }
+        int cut = find_split_position(projection, w, h);
+        free(projection);
+        if (cut < 0) {
+            i++;
+            continue;
+        }
+        int boundary = c.box.x + cut;
+        struct Component left = c;
+        struct Component right = c;
+        size_t a = part_bounds(img, cs->labels, c, c.box.x,
+                boundary, &left.box);
+        size_t b = part_bounds(img, cs->labels, c, boundary,
+                c.box.x + w, &right.box);
+        if (a < MIN_COMPONENT_AREA || b < MIN_COMPONENT_AREA
+                || left.box.h < 0.6 * h || right.box.h < 0.6 * h) {
+            i++;
+            continue;
+        }
+        /* A pixel index plus one is a unique label for the new part. */
+        right.id = 0;
+        for (int y = right.box.y; y < right.box.y + right.box.h; y++) {
+            for (int x = right.box.x; x < right.box.x + right.box.w; x++) {
+                size_t p = (size_t)y * img->width + x;
+                if (cs->labels[p] != c.id) continue;
+                if (!right.id) right.id = p + 1;
+                cs->labels[p] = right.id;
+            }
+        }
+        if (append_component(cs, right) != 0) return -1;
+        cs->items[i] = left;
+        /* Recheck the left part; the appended right part is checked later. */
+    }
+    return 0;
+}
+
 static struct GridBox list_bounds(const struct Components *cs)
 {
     struct GridBox box = cs->items[0].box;
@@ -277,6 +373,7 @@ int wordlist_split(const struct Image *img, const struct GridBox *grid,
     struct Components cs = {0};
     if (!out_dir || collect_components(img, grid, &cs) != 0) return -1;
     int ret = -1;
+    if (split_wide_components(img, &cs) != 0) goto end;
     if (cs.count > INT32_MAX) goto end;
     result->box = list_bounds(&cs);
     result->letter_counts = calloc(cs.count, sizeof(int));

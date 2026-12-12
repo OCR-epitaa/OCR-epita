@@ -5,6 +5,44 @@
 #include <sys/types.h>
 #include <errno.h>
 
+static void test_threshold_methods(const struct Image *img)
+{
+    struct Image *normalized =
+        image_normalize_background(img, 15);
+
+    struct Image *adaptive =
+        image_binarize_adaptive(img, 31, 8);
+
+    if (adaptive) {
+        image_save(adaptive, "adaptive.png");
+        image_free(adaptive);
+    }
+
+    if (!normalized)
+        return;
+
+    image_save(normalized, "normalized.png");
+
+    int threshold = automatic_threshold_calculator(normalized);
+
+    struct Image *otsu = image_binarize(normalized, threshold);
+
+    struct Image *combined =
+        image_binarize_adaptive(normalized, 31, 8);
+
+    if (otsu) {
+        image_save(otsu, "normalized_otsu.png");
+        image_free(otsu);
+    }
+
+    if (combined) {
+        image_save(combined, "normalized_adaptive.png");
+        image_free(combined);
+    }
+
+    image_free(normalized);
+}
+
 /* Creates a directory if it does not already exist. */
 static int create_directory(const char *path)
 {
@@ -55,7 +93,7 @@ static struct Image *preprocess(const char *path,
     if (!img || save_step(img, out_dir, "01_grayscale.png") != 0)
         goto end;
 
-    /* Step 2: Noise reduction. */
+    /* Step 2: Noise reduction. 
     printf("\n[2] Noise reduction\n");
 
     denoised = image_denoise(img);
@@ -63,11 +101,11 @@ static struct Image *preprocess(const char *path,
     if (!denoised
             || save_step(denoised, out_dir, "02_denoised.png") != 0)
         goto end;
-
+    */
     /* Step 3: Contrast enhancement. */
     printf("\n[3] Contrast enhancement\n");
 
-    enhanced = image_enhance_contrast(denoised);
+    enhanced = image_enhance_contrast(img);
 
     if (!enhanced
             || save_step(enhanced, out_dir, "03_contrast.png") != 0)
@@ -75,6 +113,8 @@ static struct Image *preprocess(const char *path,
 
     /* Step 4: Otsu threshold and binarization. */
     printf("\n[4] Binarization\n");
+
+    test_threshold_methods(enhanced);
 
     int threshold = automatic_threshold_calculator(enhanced);
 

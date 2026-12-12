@@ -608,3 +608,223 @@ struct Image *image_enhance_contrast(const struct Image *img) {
 
     return result;
 }
+
+/* Allocates an empty grayscale image. */
+static struct Image *allocate_gray_image(int width, int height)
+{
+    struct Image *result = malloc(sizeof(struct Image));
+
+    if (!result)
+        return NULL;
+
+    result->width = width;
+    result->height = height;
+    result->pixels = malloc((size_t)width * height);
+
+    if (!result->pixels) {
+        free(result);
+        return NULL;
+    }
+
+    return result;
+}
+
+/* Applies a horizontal or vertical morphological filter. */
+static void morphology_pass(const struct Image *src,
+        struct Image *dst, int radius, int horizontal,
+        int dilation)
+{
+    int width = src->width;
+    int height = src->height;
+
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int value = dilation ? 0 : 255;
+            int center = horizontal ? x : y;
+            int limit = horizontal ? width : height;
+
+            int start = center > radius ? center - radius : 0;
+            int end = radius < limit - 1 - center
+                ? center + radius : limit - 1;
+
+            for (int k = start; k <= end; k++) {
+                int nx = horizontal ? k : x;
+                int ny = horizontal ? y : k;
+
+                int pixel = src->pixels[(size_t)ny * width + nx];
+
+                if (dilation && pixel > value)
+                    value = pixel;
+
+                if (!dilation && pixel < value)
+                    value = pixel;
+            }
+
+            dst->pixels[(size_t)y * width + x] = value;
+        }
+    }
+}
+
+/* Estimates the background and compensates for illumination. */
+struct Image *image_normalize_background(
+        const struct Image *img, int radius)
+{
+    if (!img || !img->pixels || radius < 1
+            || img->width <= 0 || img->height <= 0)
+        return NULL;
+
+    struct Image *temp = allocate_gray_image(
+            img->width, img->height);
+
+    struct Image *background = allocate_gray_image(
+            img->width, img->height);
+
+    if (!temp || !background) {
+        if (temp)
+            image_free(temp);
+        if (background)
+            image_free(background);
+        return NULL;
+    }
+
+    /* Dilation: horizontal and vertical passes. */
+    morphology_pass(img, temp, radius, 1, 1);
+    morphology_pass(temp, background, radius, 0, 1);
+
+    /* Erosion: horizontal and vertical passes. */
+    morphology_pass(background, temp, radius, 1, 0);
+    morphology_pass(temp, background, radius, 0, 0);
+
+    size_t size = (size_t)img->width * img->height;
+
+    /* Compensate for local background intensity. */
+    for (size_t i = 0; i < size; i++) {
+        int pixel = img->pixels[i];
+        int bg = background->pixels[i];
+
+        if (bg == 0)
+            bg = 1;
+
+        int value = pixel * 255 / bg;
+
+        if (value > 255)
+            value = 255;
+
+        temp->pixels[i] = value;
+    }
+
+    image_free(background);
+
+    return temp;
+}
+
+/* Creates a normalized one-dimensional Gaussian kernel. */
+static double *create_gaussian_kernel(int window_size)
+{
+    double *kernel = malloc(
+            (size_t)window_size * sizeof(double));
+
+    if (!kernel)
+        return NULL;
+
+    int radius = window_size / 2;
+    double sigma = 0.3 * (radius - 1) + 0.8;
+    double sum = 0.0;
+
+    for (int i = 0; i < window_size; i++) {
+        double x = i - radius;
+
+        kernel[i] = exp(-(x * x) / (2.0 * sigma * sigma));
+        sum += kernel[i];
+    }
+
+    for (int i = 0; i < window_size; i++)
+        kernel[i] /= sum;
+
+    return kernel;
+}
+
+/* Clamps a coordinate to the image boundaries. */
+static int clamp_coordinate(int value, int limit)
+{
+    if (value < 0)
+        return 0;
+
+    if (value >= limit)
+        return limit - 1;
+
+    return value;
+}
+
+/* Computes a local threshold using Gaussian-weighted averages. */
+struct Image *image_binarize_adaptive(
+        const struct Image *img, int window_size, int constant)
+{
+    if (!img || !img->pixels
+            || img->width <= 0 || img->height <= 0
+            || window_size < 3 || window_size % 2 == 0
+            || constant < 0 || constant > 255)
+        return NULL;
+
+    int width = img->width;
+    int height = img->height;
+    int radius = window_size / 2;
+
+    size_t size = (size_t)width * height;
+
+    double *kernel = create_gaussian_kernel(window_size);
+    double *temp = malloc(size * sizeof(double));
+
+    struct Image *result = allocate_gray_image(width, height);
+
+    if (!kernel || !temp || !result) {
+        free(kernel);
+        free(temp);
+
+        if (result)
+            image_free(result);
+
+        return NULL;
+    }
+
+    /* Horizontal Gaussian convolution. */
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            double sum = 0.0;
+
+            for (int k = -radius; k <= radius; k++) {
+                int nx = clamp_coordinate(x + k, width);
+
+                sum += kernel[k + radius]
+                    * img->pixels[(size_t)y * width + nx];
+            }
+
+            temp[(size_t)y * width + x] = sum;
+        }
+    }
+
+    /* Vertical convolution and adaptive thresholding. */
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            double sum = 0.0;
+
+            for (int k = -radius; k <= radius; k++) {
+                int ny = clamp_coordinate(y + k, height);
+
+                sum += kernel[k + radius]
+                    * temp[(size_t)ny * width + x];
+            }
+
+            size_t index = (size_t)y * width + x;
+            double threshold = sum - constant;
+
+            result->pixels[index] =
+                img->pixels[index] < threshold ? 0 : 255;
+        }
+    }
+
+    free(kernel);
+    free(temp);
+
+    return result;
+}
