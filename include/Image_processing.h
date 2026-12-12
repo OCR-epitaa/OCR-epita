@@ -33,9 +33,11 @@ struct Image *image_crop(const struct Image *img, int x, int y, int w, int h);
 struct Image *image_rotate(const struct Image *img, double angle_deg);
 // rotation manuelle autour du centre de img, angle en degrés
 
+struct Image *image_denoise(const struct Image *img);
+// filtre médian 3x3 : enlève les petits points de bruit, renvoie une NOUVELLE image (à free)
+
 // Pour plus tard
 double image_detect_skew(const struct Image *img);
-struct Image *image_denoise(const struct Image *img);
 struct Image *image_enhance_contrast(const struct Image *img);
 
 #endif /* IMAGE_PROCESSING_H */

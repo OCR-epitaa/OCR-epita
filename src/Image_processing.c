@@ -364,15 +364,128 @@ struct Image *image_rotate(const struct Image *img, double angle_deg) {
     return result;
 }
 
+
+static double skew_score(const struct Image *img, double cos_ang, double sin_ang, long *profile, int size) {
+    int half = size / 2;
+    double cx = img->width / 2.0;
+    double cy = img->height / 2.0;
+
+    memset(profile, 0, (size_t)size * sizeof(long));
+
+    for (int y = 0; y < img->height; y++) {
+        for (int x = 0; x < img->width; x++) {
+            // Only ink (dark) pixels count
+            if (img->pixels[(size_t)y * img->width + x] >= 128) {
+                continue;
+            }
+
+            // Row where this pixel would land after the rotation
+            // (same convention as image_rotate)
+            double dx = x - cx;
+            double dy = y - cy;
+            double y_rot = dx * sin_ang + dy * cos_ang;
+
+            long row = lround(y_rot) + half;
+            if (row >= 0 && row < size) {
+                profile[row]++;
+            }
+        }
+    }
+
+    // The sum of squares is enough: the number of ink pixels is the same
+    // for every angle, so it ranks angles like the variance does
+    double score = 0.0;
+    for (int i = 0; i < size; i++) {
+        score += (double)profile[i] * (double)profile[i];
+    }
+    return score;
+}
+
+double image_detect_skew(const struct Image *img) {
+    // Detect invalid parameter
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return 0.0;
+    }
+
+    // Setup useful variables
+    int height = img->height;
+    int width = img->width;
+
+    // A rotated pixel is at most half a diagonal away from the center
+    double cx = width / 2.0;
+    double cy = height / 2.0;
+    int half = (int)ceil(sqrt(cx * cx + cy * cy)) + 1;
+    int size = 2 * half + 1;
+    long *profile = calloc((size_t)size, sizeof(long));
+    if (!profile) {
+        return 0.0;
+    }
+
+    // First calculate the approximate optimized angle to the 1.0 precision
+    double angle_deg = -45.0;
+    double result = 0.0;
+    double best_score = -1.0;
+
+    for (; angle_deg <= 45.0; angle_deg += 1.0) {
+        // Convert degrees to radians
+        double ang_rad = angle_deg * PI_VALUE / 180.0;
+        double cos_ang = cos(ang_rad);
+        double sin_ang = sin(ang_rad);
+
+        double score = skew_score(img, cos_ang, sin_ang, profile, size);
+        if (score > best_score) {
+            best_score = score;
+            result = angle_deg;
+        }
+    }
+
+    // A score of 0 means FF, it's more or less a blank image
+    if (best_score <= 0.0) {
+        free(profile);
+        return 0.0;
+    }
+
+    // Then calculate the optimized angle to the 0.1 precision
+    double rounded_angle = result;
+    angle_deg = result - 0.5;
+    best_score = -1.0;
+
+    for (; angle_deg <= rounded_angle + 0.5 + 1e-9; angle_deg += 0.1) {
+        // Convert degrees to radians
+        double ang_rad = angle_deg * PI_VALUE / 180.0;
+        double cos_ang = cos(ang_rad);
+        double sin_ang = sin(ang_rad);
+
+        double score = skew_score(img, cos_ang, sin_ang, profile, size);
+        if (score > best_score) {
+            best_score = score;
+            result = angle_deg;
+        }
+    }
+
+    free(profile);
+
+    // If the skew is too low, rotating the image might make it more blurry
+    // and it is not worth risking it
+    if (fabs(result) < 0.2) {
+        return 0.0;
+    }
+
+    // returns the optimized angle
+    return result;
+}
+
+
 // Noise reduction ( Median Filter )
 
-// median using sort function ( Insertion sort )
-// for a 3 x 3 array, sort the arr then return the middle value to replace
+// Returns the median of the 9 values of a 3x3 window.
+// The array ( window ) is sorted with an insertion sort,
+// then the middle value is returned.
 
-unsigned char median(unsigned char *arr)
+static unsigned char median(unsigned char *arr)
 {
     for (int i = 1; i < 9; ++i) {
-        int key = arr[i];
+        unsigned char key = arr[i];
         int j = i - 1;
 
         /* Move elements of arr[0..i-1], that are
@@ -384,45 +497,114 @@ unsigned char median(unsigned char *arr)
         }
         arr[j + 1] = key;
     }
-    return arr[5];
+    return arr[4];
 }
 
-/*
-struct Image *image_denoise(const struct Image *img) {
-    
+// Median filter: each pixel takes the median value of its 3x3 neighbourhood.
+// It removes isolated dots ("salt and pepper" noise) while keeping the
+// edges of the letters sharp.
+// Returns a NEW image (img is not modified), NULL on error.
+struct Image *image_denoise(const struct Image *img)
+{
+
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return NULL;
+    }
+
+    int width = img->width;
+    int height = img->height;
+    size_t size = (size_t)width * height;
 
     struct Image *result = malloc(sizeof(struct Image));
     if (!result) {
         return NULL;
     }
-    result->height = img->height;
-    result->width  = img->width;
-    result->pixels = img->pixels;
-    
-    // goes through all pixels
-    for (int x = 1; x < result->width -1; x++) {
-        for (int y = 1; y < result->height -1; y++) {
-            
-            unsigned char grid[9] = malloc(sizeof(unsigned char) *; 
-            // the 3x3 grid to filter with median
+    result->width = width;
+    result->height = height;
+    result->pixels = malloc(size);
+    if (!result->pixels) {
+        free(result);
+        return NULL;
+    }
+
+    // Start from a copy: the border pixels do not have a full 3x3
+    // neighbourhood, so they are kept as they are
+    memcpy(result->pixels, img->pixels, size);
+
+    // Goes through every inner pixel 
+    for (int y = 1; y < height - 1; y++) {
+        for (int x = 1; x < width - 1; x++) {
+
+            // The 3x3 window that we filter with median
+            unsigned char grid[9];
             int index_g = 0;
 
-            // goes through a 3x3 grid starting from the middle pixel
-            for (int dx = -1; dx < 1; dx++) {
-                for (int dy = -1; dy < 1; dy++) {
-                    grid[index] = img->pixels[(x + dx) * width + (y + dy)]  ;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    grid[index_g] = img->pixels[(size_t)(y + dy) * width + (x + dx)];
                     index_g++;
                 }
             }
-            
-            index_g = 0;
 
-            result->pixels[x * width + y] = median(grid);
-
+            // Replace the pixel by the median of its window
+            result->pixels[(size_t)y * width + x] = median(grid);
         }
     }
 
-
-
+    return result;
 }
-*/
+
+
+struct Image *image_enhance_contrast(const struct Image *img) {
+    // Check for invalid parameters
+    if (!img || !img->pixels || img->width <= 0 || img->height <= 0) {
+        return NULL;
+    }
+
+    size_t size = (size_t)img->width * img->height;
+
+    // Find the minimum and maximum pixel values
+    int min = 255;
+    int max = 0;
+
+    for (size_t i = 0; i < size; i++) {
+        int pixel = img->pixels[i];
+
+        if (pixel < min) {
+            min = pixel;
+        }
+        if (pixel > max) {
+            max = pixel;
+        }
+    }
+
+    // Initialize the resulting image
+    struct Image *result = malloc(sizeof(struct Image));
+    if (!result) {
+        return NULL;
+    }
+
+    result->width = img->width;
+    result->height = img->height;
+    result->pixels = malloc(size);
+
+    if (!result->pixels) {
+        free(result);
+        return NULL;
+    }
+
+    // Avoid division by zero for uniform images
+    if (min == max) {
+        memcpy(result->pixels, img->pixels, size);
+        return result;
+    }
+
+    // Stretch pixel intensities to the full grayscale range
+    for (size_t i = 0; i < size; i++) {
+        int pixel = img->pixels[i];
+
+        result->pixels[i] = (pixel - min) * 255 / (max - min);
+    }
+
+    return result;
+}

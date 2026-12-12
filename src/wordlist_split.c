@@ -1,378 +1,316 @@
-
 #include "../include/wordlist_split.h"
 
+#include <errno.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <errno.h>
 
+#define MIN_COMPONENT_AREA 5
 #define LETTER_PAD 4
 
-/* Checks whether a rectangle is valid and inside the image. */
-static int valid_box(const struct Image *img,
-        const struct GridBox *box)
+struct Component {
+    struct GridBox box;
+    size_t id;
+};
+
+struct Components {
+    struct Component *items;
+    size_t count;
+    size_t capacity;
+    size_t *labels;
+};
+
+static int valid_box(const struct Image *img, const struct GridBox *box)
 {
-    return img && img->pixels && box
-        && img->width > 0 && img->height > 0
-        && box->x >= 0 && box->y >= 0
-        && box->w > 0 && box->h > 0
+    return img && img->pixels && box && img->width > 0 && img->height > 0
+        && box->x >= 0 && box->y >= 0 && box->w > 0 && box->h > 0
         && box->x <= img->width - box->w
         && box->y <= img->height - box->h;
 }
 
-/* Checks whether a pixel belongs to the specified rectangle. */
 static int inside_box(const struct GridBox *box, int x, int y)
 {
     return x >= box->x && x < box->x + box->w
         && y >= box->y && y < box->y + box->h;
 }
 
-/* Finds the bounding box of all ink outside the grid. */
+/* Expand a rectangle to include a pixel. */
+static void include_pixel(struct GridBox *box, int x, int y)
+{
+    int right = box->x + box->w - 1;
+    int bottom = box->y + box->h - 1;
+    if (x < box->x) box->x = x;
+    if (y < box->y) box->y = y;
+    if (x > right) right = x;
+    if (y > bottom) bottom = y;
+    box->w = right - box->x + 1;
+    box->h = bottom - box->y + 1;
+}
+
+static void components_free(struct Components *cs)
+{
+    free(cs->items);
+    free(cs->labels);
+    *cs = (struct Components){0};
+}
+
+static int append_component(struct Components *cs, struct Component c)
+{
+    if (cs->count == cs->capacity) {
+        if (cs->capacity > SIZE_MAX / 2 / sizeof(c))
+            return -1;
+        size_t capacity = cs->capacity ? cs->capacity * 2 : 32;
+        struct Component *items = realloc(cs->items,
+                capacity * sizeof(c));
+        if (!items) return -1;
+        cs->items = items;
+        cs->capacity = capacity;
+    }
+    cs->items[cs->count++] = c;
+    return 0;
+}
+
+/* Label one component using an iterative 8-connected flood fill. */
+static size_t flood_fill(const struct Image *img,
+        const struct GridBox *grid, size_t *labels, size_t *stack,
+        size_t start, struct Component *c)
+{
+    size_t width = (size_t)img->width;
+    size_t top = 0;
+    size_t area = 0;
+    stack[top++] = start;
+    labels[start] = c->id;
+
+    while (top > 0) {
+        size_t p = stack[--top];
+        int x = (int)(p % width);
+        int y = (int)(p / width);
+        area++;
+        include_pixel(&c->box, x, y);
+
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int nx = x + dx;
+                int ny = y + dy;
+                if (nx < 0 || nx >= img->width || ny < 0
+                        || ny >= img->height || inside_box(grid, nx, ny))
+                    continue;
+                size_t q = (size_t)ny * width + (size_t)nx;
+                if (labels[q] == 0 && img->pixels[q] == 0) {
+                    labels[q] = c->id;
+                    stack[top++] = q;
+                }
+            }
+        }
+    }
+    return area;
+}
+
+/* Keep components large enough to be potential letters. */
+static int collect_components(const struct Image *img,
+        const struct GridBox *grid, struct Components *cs)
+{
+    if (!valid_box(img, grid)) return -1;
+    size_t width = (size_t)img->width;
+    if (width > SIZE_MAX / (size_t)img->height) return -1;
+    size_t size = width * (size_t)img->height;
+    if (size > SIZE_MAX / sizeof(size_t)) return -1;
+
+    cs->labels = calloc(size, sizeof(size_t));
+    size_t *stack = malloc(size * sizeof(size_t));
+    if (!cs->labels || !stack) {
+        free(stack);
+        components_free(cs);
+        return -1;
+    }
+
+    for (size_t p = 0; p < size; p++) {
+        int x = (int)(p % width);
+        int y = (int)(p / width);
+        if (cs->labels[p] || img->pixels[p] != 0
+                || inside_box(grid, x, y))
+            continue;
+        struct Component c = {{x, y, 1, 1}, p + 1};
+        size_t area = flood_fill(img, grid, cs->labels, stack, p, &c);
+        if (area >= MIN_COMPONENT_AREA && append_component(cs, c) != 0) {
+            free(stack);
+            components_free(cs);
+            return -1;
+        }
+    }
+    free(stack);
+    if (cs->count == 0) {
+        components_free(cs);
+        return -1;
+    }
+    return 0;
+}
+
+static struct GridBox list_bounds(const struct Components *cs)
+{
+    struct GridBox box = cs->items[0].box;
+    for (size_t i = 1; i < cs->count; i++) {
+        struct GridBox b = cs->items[i].box;
+        include_pixel(&box, b.x, b.y);
+        include_pixel(&box, b.x + b.w - 1, b.y + b.h - 1);
+    }
+    return box;
+}
+
 int wordlist_locate(const struct Image *img,
         const struct GridBox *grid, struct GridBox *box)
 {
-    if (!box || !valid_box(img, grid))
-        return -1;
-
-    int min_x = img->width;
-    int min_y = img->height;
-    int max_x = -1;
-    int max_y = -1;
-
-    for (int y = 0; y < img->height; y++) {
-        for (int x = 0; x < img->width; x++) {
-            if (inside_box(grid, x, y))
-                continue;
-
-            if (img->pixels[(size_t)y * img->width + x] != 0)
-                continue;
-
-            if (x < min_x)
-                min_x = x;
-            if (x > max_x)
-                max_x = x;
-            if (y < min_y)
-                min_y = y;
-            if (y > max_y)
-                max_y = y;
-        }
-    }
-
-    if (max_x < min_x || max_y < min_y)
-        return -1;
-
-    box->x = min_x;
-    box->y = min_y;
-    box->w = max_x - min_x + 1;
-    box->h = max_y - min_y + 1;
-
+    struct Components cs = {0};
+    if (!box || collect_components(img, grid, &cs) != 0) return -1;
+    *box = list_bounds(&cs);
+    components_free(&cs);
     return 0;
 }
 
-/* Counts the black pixels on each row. */
-static void horizontal_projection(const struct Image *img,
-        int *projection)
+/* Sort by vertical center, then horizontal position. */
+static int compare_y(const void *a, const void *b)
 {
-    for (int y = 0; y < img->height; y++) {
-        projection[y] = 0;
-
-        for (int x = 0; x < img->width; x++) {
-            if (img->pixels[(size_t)y * img->width + x] == 0)
-                projection[y]++;
-        }
-    }
+    const struct Component *ca = a;
+    const struct Component *cb = b;
+    double ya = ca->box.y + ca->box.h / 2.0;
+    double yb = cb->box.y + cb->box.h / 2.0;
+    if (ya != yb) return (ya > yb) - (ya < yb);
+    return (ca->box.x > cb->box.x) - (ca->box.x < cb->box.x);
 }
 
-/* Counts the black pixels in each column of a word. */
-static void vertical_projection(const struct Image *img,
-        int y0, int y1, int *projection)
+/* Sort the letters of one word from left to right. */
+static int compare_x(const void *a, const void *b)
 {
-    for (int x = 0; x < img->width; x++) {
-        projection[x] = 0;
-
-        for (int y = y0; y < y1; y++) {
-            if (img->pixels[(size_t)y * img->width + x] == 0)
-                projection[x]++;
-        }
-    }
+    const struct Component *ca = a;
+    const struct Component *cb = b;
+    double xa = ca->box.x + ca->box.w / 2.0;
+    double xb = cb->box.x + cb->box.w / 2.0;
+    return (xa > xb) - (xa < xb);
 }
 
-/*
- * Finds the next consecutive run of nonempty rows or columns.
- * The start is included and the end is excluded.
- */
-static int next_run(const int *projection, int length,
-        int *cursor, int *start, int *end)
+/* Require at least half the shorter letter's height to overlap. */
+static int same_row(struct GridBox a, struct GridBox b)
 {
-    while (*cursor < length && projection[*cursor] == 0)
-        (*cursor)++;
-
-    if (*cursor == length)
-        return 0;
-
-    *start = *cursor;
-
-    while (*cursor < length && projection[*cursor] > 0)
-        (*cursor)++;
-
-    *end = *cursor;
-
-    return 1;
+    int top = a.y > b.y ? a.y : b.y;
+    int ae = a.y + a.h;
+    int be = b.y + b.h;
+    int bottom = ae < be ? ae : be;
+    int shorter = a.h < b.h ? a.h : b.h;
+    return bottom - top >= (shorter + 1) / 2;
 }
 
-/* Counts the number of consecutive nonempty runs. */
-static int count_runs(const int *projection, int length)
+/* Normalize only pixels carrying this component's label. */
+static void make_letter(const struct Image *img, const size_t *labels,
+        const struct Component *c, struct Image *out)
 {
-    int cursor = 0;
-    int start;
-    int end;
-    int count = 0;
-
-    while (next_run(projection, length, &cursor, &start, &end))
-        count++;
-
-    return count;
-}
-
-/* Reduces a letter rectangle to its actual ink boundaries. */
-static int trim_letter(const struct Image *img,
-        struct GridBox *box)
-{
-    int min_x = box->x + box->w;
-    int min_y = box->y + box->h;
-    int max_x = -1;
-    int max_y = -1;
-
-    for (int y = box->y; y < box->y + box->h; y++) {
-        for (int x = box->x; x < box->x + box->w; x++) {
-            if (img->pixels[(size_t)y * img->width + x] != 0)
-                continue;
-
-            if (x < min_x)
-                min_x = x;
-            if (x > max_x)
-                max_x = x;
-            if (y < min_y)
-                min_y = y;
-            if (y > max_y)
-                max_y = y;
-        }
-    }
-
-    if (max_x < min_x || max_y < min_y)
-        return -1;
-
-    box->x = min_x;
-    box->y = min_y;
-    box->w = max_x - min_x + 1;
-    box->h = max_y - min_y + 1;
-
-    return 0;
-}
-
-/*
- * Normalizes a letter using the same method as grid_split.c.
- * Preserves aspect ratio and averages the source pixels.
- */
-static void make_letter(const struct Image *img,
-        const struct GridBox *box, struct Image *out)
-{
-    int side = box->w > box->h ? box->w : box->h;
+    struct GridBox b = c->box;
+    int side = b.w > b.h ? b.w : b.h;
     int inner = LETTER_SIZE - 2 * LETTER_PAD;
-
     double scale = (double)side / inner;
-    double origin_x = box->x - (side - box->w) / 2.0;
-    double origin_y = box->y - (side - box->h) / 2.0;
-
+    double ox = b.x - (side - b.w) / 2.0;
+    double oy = b.y - (side - b.h) / 2.0;
     memset(out->pixels, 255, LETTER_SIZE * LETTER_SIZE);
 
     for (int y = 0; y < inner; y++) {
         for (int x = 0; x < inner; x++) {
-            double ya = origin_y + y * scale;
-            double xa = origin_x + x * scale;
-
+            double ya = oy + y * scale;
+            double xa = ox + x * scale;
             int r0 = (int)floor(ya);
             int r1 = (int)ceil(ya + scale);
             int c0 = (int)floor(xa);
             int c1 = (int)ceil(xa + scale);
-
-            if (r1 <= r0)
-                r1 = r0 + 1;
-            if (c1 <= c0)
-                c1 = c0 + 1;
-
-            int ink = 0;
-            int total = 0;
-
+            if (r1 <= r0) r1 = r0 + 1;
+            if (c1 <= c0) c1 = c0 + 1;
+            size_t ink = 0;
+            size_t total = 0;
             for (int r = r0; r < r1; r++) {
-                for (int c = c0; c < c1; c++) {
+                for (int col = c0; col < c1; col++) {
                     total++;
-
-                    if (inside_box(box, c, r)
-                            && img->pixels[(size_t)r
-                                * img->width + c] == 0)
+                    if (inside_box(&b, col, r)
+                            && labels[(size_t)r * img->width + col] == c->id)
                         ink++;
                 }
             }
-
-            int index = (y + LETTER_PAD) * LETTER_SIZE
-                + x + LETTER_PAD;
-
-            out->pixels[index] = 255 - 255 * ink / total;
+            out->pixels[(y + LETTER_PAD) * LETTER_SIZE + x + LETTER_PAD]
+                = 255 - (unsigned char)(255.0 * ink / total);
         }
     }
 }
 
-/* Extracts and saves every letter belonging to one word. */
-static int extract_word(const struct Image *img,
-        int y0, int y1, int word_index, const char *out_dir,
-        int *projection, struct Image *letter)
+/* Save a clean list image containing only retained components. */
+static int save_list(const struct Image *img, const struct Components *cs,
+        struct GridBox box, const char *dir)
 {
-    vertical_projection(img, y0, y1, projection);
-
-    int cursor = 0;
-    int x0;
-    int x1;
-    int count = 0;
+    struct Image *list = image_crop(img, box.x, box.y, box.w, box.h);
+    if (!list) return -1;
+    memset(list->pixels, 255, (size_t)box.w * box.h);
+    for (size_t i = 0; i < cs->count; i++) {
+        struct Component c = cs->items[i];
+        for (int y = c.box.y; y < c.box.y + c.box.h; y++) {
+            for (int x = c.box.x; x < c.box.x + c.box.w; x++) {
+                if (cs->labels[(size_t)y * img->width + x] == c.id)
+                    list->pixels[(size_t)(y - box.y) * box.w + x - box.x]
+                        = 0;
+            }
+        }
+    }
     char path[512];
-
-    while (next_run(projection, img->width,
-                &cursor, &x0, &x1)) {
-        struct GridBox box = {
-            x0, y0, x1 - x0, y1 - y0
-        };
-
-        if (trim_letter(img, &box) != 0)
-            return -1;
-
-        make_letter(img, &box, letter);
-
-        int n = snprintf(path, sizeof(path),
-                "%s/word_%02d_letter_%02d.png",
-                out_dir, word_index, count);
-
-        if (n < 0 || (size_t)n >= sizeof(path))
-            return -1;
-
-        if (image_save(letter, path) != 0)
-            return -1;
-
-        count++;
-    }
-
-    return count;
+    int n = snprintf(path, sizeof(path), "%s/wordlist.png", dir);
+    int ret = -1;
+    if (n >= 0 && (size_t)n < sizeof(path)) ret = image_save(list, path);
+    image_free(list);
+    return ret;
 }
 
-/* Removes any grid pixels remaining inside the cropped list. */
-static void mask_grid(struct Image *img,
-        const struct GridBox *list, const struct GridBox *grid)
-{
-    for (int y = 0; y < img->height; y++) {
-        for (int x = 0; x < img->width; x++) {
-            if (inside_box(grid, x + list->x, y + list->y))
-                img->pixels[(size_t)y * img->width + x] = 255;
-        }
-    }
-}
-
-/* Releases the word list metadata. */
 void wordlist_free(struct WordList *result)
 {
-    if (!result)
-        return;
-
+    if (!result) return;
     free(result->letter_counts);
-    result->letter_counts = NULL;
-    result->word_count = 0;
-    result->box = (struct GridBox){0, 0, 0, 0};
+    *result = (struct WordList){0};
 }
 
-/* Locates the list, separates its words and extracts its letters. */
-int wordlist_split(const struct Image *img,
-        const struct GridBox *grid, const char *out_dir,
-        struct WordList *result)
+int wordlist_split(const struct Image *img, const struct GridBox *grid,
+        const char *out_dir, struct WordList *result)
 {
-    if (!result)
-        return -1;
-
+    if (!result) return -1;
     *result = (struct WordList){0};
-
-    if (!out_dir || wordlist_locate(img, grid, &result->box) != 0)
-        return -1;
-
+    struct Components cs = {0};
+    if (!out_dir || collect_components(img, grid, &cs) != 0) return -1;
     int ret = -1;
-    struct GridBox box = result->box;
+    if (cs.count > INT32_MAX) goto end;
+    result->box = list_bounds(&cs);
+    result->letter_counts = calloc(cs.count, sizeof(int));
+    if (!result->letter_counts) goto end;
+    if (mkdir(out_dir, 0755) != 0 && errno != EEXIST) goto end;
+    if (save_list(img, &cs, result->box, out_dir) != 0) goto end;
 
-    struct Image *list = image_crop(img, box.x, box.y,
-            box.w, box.h);
-
-    int *rows = NULL;
-    int *cols = NULL;
-
+    qsort(cs.items, cs.count, sizeof(*cs.items), compare_y);
     unsigned char pixels[LETTER_SIZE * LETTER_SIZE];
     struct Image letter = {LETTER_SIZE, LETTER_SIZE, pixels};
-
-    if (!list)
-        goto end;
-
-    mask_grid(list, &box, grid);
-
-    rows = malloc((size_t)list->height * sizeof(int));
-    cols = malloc((size_t)list->width * sizeof(int));
-
-    if (!rows || !cols)
-        goto end;
-
-    horizontal_projection(list, rows);
-
-    result->word_count = count_runs(rows, list->height);
-
-    if (result->word_count == 0)
-        goto end;
-
-    result->letter_counts = calloc(
-            (size_t)result->word_count, sizeof(int));
-
-    if (!result->letter_counts)
-        goto end;
-
-    if (mkdir(out_dir, 0755) != 0 && errno != EEXIST)
-        goto end;
-
-    char path[512];
-    int n = snprintf(path, sizeof(path),
-            "%s/wordlist.png", out_dir);
-
-    if (n < 0 || (size_t)n >= sizeof(path))
-        goto end;
-
-    if (image_save(list, path) != 0)
-        goto end;
-
-    int cursor = 0;
-    int y0;
-    int y1;
-    int word = 0;
-
-    while (next_run(rows, list->height, &cursor, &y0, &y1)) {
-        int count = extract_word(list, y0, y1, word,
-                out_dir, cols, &letter);
-
-        if (count <= 0)
-            goto end;
-
-        result->letter_counts[word] = count;
-        word++;
+    size_t start = 0;
+    while (start < cs.count) {
+        size_t stop = start + 1;
+        struct GridBox anchor = cs.items[start].box;
+        while (stop < cs.count && same_row(anchor, cs.items[stop].box))
+            stop++;
+        qsort(cs.items + start, stop - start, sizeof(*cs.items), compare_x);
+        int word = result->word_count;
+        for (size_t i = start; i < stop; i++) {
+            char path[512];
+            make_letter(img, cs.labels, &cs.items[i], &letter);
+            int n = snprintf(path, sizeof(path), "%s/word_%02d_letter_%02d.png",
+                    out_dir, word, (int)(i - start));
+            if (n < 0 || (size_t)n >= sizeof(path)
+                    || image_save(&letter, path) != 0)
+                goto end;
+        }
+        result->letter_counts[word] = (int)(stop - start);
+        result->word_count++;
+        start = stop;
     }
-
     ret = 0;
-
 end:
-    image_free(list);
-    free(rows);
-    free(cols);
-
-    if (ret != 0)
-        wordlist_free(result);
-
+    components_free(&cs);
+    if (ret != 0) wordlist_free(result);
     return ret;
 }
