@@ -5,4 +5,5 @@ splitter
 wordlist_test
 train
 recognize
+solver
 out/
