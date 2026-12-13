@@ -23,6 +23,7 @@ struct Ui {
     GtkWidget *denoise;
     GtkWidget *contrast;
     GtkWidget *auto_deskew;
+    GtkWidget *binarization;        /* GtkComboBoxText: global or adaptive */
     GtkWidget *angle;
     char *path;                     /* chosen image, g_free */
     GdkPixbuf *original;            /* the chosen image, in color */
@@ -420,7 +421,8 @@ static void on_run(GtkButton *button, gpointer data) {
         is_active(ui->auto_deskew),
         gtk_spin_button_get_value(GTK_SPIN_BUTTON(ui->angle)),
         OUT_DIR,
-        ui->net
+        ui->net,
+        gtk_combo_box_get_active(GTK_COMBO_BOX(ui->binarization))
     };
     int done = pipeline_run(&opt, &ui->result);
     ui->has_result = 1;
@@ -501,6 +503,12 @@ static GtkWidget *build_toolbar(struct Ui *ui) {
     ui->contrast = gtk_check_button_new_with_label("Contrast");
     ui->auto_deskew = gtk_check_button_new_with_label("Automatic deskew");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui->auto_deskew), TRUE);
+    ui->binarization = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->binarization),
+            "Black and white: adaptive (local)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui->binarization),
+            "Black and white: global (Otsu)");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ui->binarization), 0);
     ui->angle = gtk_spin_button_new_with_range(-180, 180, 0.5);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(ui->angle), 1);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui->angle), 0);
@@ -513,6 +521,7 @@ static GtkWidget *build_toolbar(struct Ui *ui) {
     pack(bar, ui->denoise);
     pack(bar, ui->contrast);
     pack(bar, ui->auto_deskew);
+    pack(bar, ui->binarization);
     pack(bar, gtk_label_new("Angle"));
     pack(bar, ui->angle);
     pack(bar, run);

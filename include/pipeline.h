@@ -20,6 +20,14 @@ enum Step {
     STEP_COUNT
 };
 
+/* How the STEP_BINARY step turns the gray image into black and white.
+   The values are the positions of the choices in the interface. */
+enum Binarization {
+    BINARIZE_ADAPTIVE,  /* local threshold, each pixel against its
+                           neighborhood */
+    BINARIZE_OTSU       /* one global threshold for the whole image */
+};
+
 struct PipelineOptions {
     const char *path;           /* image to process */
     int denoise;                /* 1: median filter */
@@ -28,6 +36,7 @@ struct PipelineOptions {
     double angle;               /* degrees, used if auto_deskew is 0 */
     const char *out_dir;        /* where the letter images are written */
     const struct Network *net;  /* NULL: the recognition step fails */
+    int binarization;           /* a value of enum Binarization */
 };
 
 struct PipelineResult {

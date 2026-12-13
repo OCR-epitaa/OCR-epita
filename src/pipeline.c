@@ -78,15 +78,29 @@ static int step_cleaned(const struct PipelineOptions *o,
     return 0;
 }
 
-/* 3. black and white with an adaptive threshold: each pixel is compared
-   with the average of the pixels around it, not with one value for the
-   whole image. A single Otsu threshold erased the light gray grid of the
-   level 2 images, because the dark noise took the "ink" side. */
+/* 3. black and white, with the method chosen in the interface.
+   Adaptive: each pixel is compared with the average of the pixels around
+   it, not with one value for the whole image. A single Otsu threshold
+   erased the light gray grid of the level 2 images, because the dark noise
+   took the "ink" side. Global (Otsu): one threshold for the whole image,
+   faster and cleaner on evenly lit images. */
 static int step_binary(const struct PipelineOptions *o,
         struct PipelineResult *r) {
-    (void)o;
-    r->images[STEP_BINARY] = image_binarize_adaptive(r->images[STEP_CLEANED],
-            ADAPTIVE_WINDOW, ADAPTIVE_CONSTANT);
+    const struct Image *src = r->images[STEP_CLEANED];
+    if (o->binarization == BINARIZE_OTSU) {
+        int threshold = automatic_threshold_calculator(src);
+        if (threshold < 0) {
+            return -1;
+        }
+        r->images[STEP_BINARY] = image_binarize(src, threshold);
+        if (!r->images[STEP_BINARY]) {
+            return -1;
+        }
+        say(r, STEP_BINARY, "global threshold (Otsu), value %d", threshold);
+        return 0;
+    }
+    r->images[STEP_BINARY] = image_binarize_adaptive(src, ADAPTIVE_WINDOW,
+            ADAPTIVE_CONSTANT);
     if (!r->images[STEP_BINARY]) {
         return -1;
     }
